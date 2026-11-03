@@ -1,0 +1,48 @@
+
+# Dependências
+**/node_modules/
+
+# Expo
+**/.expo/
+**/dist/
+**/web-build/
+**/expo-env.d.ts
+
+# Native
+**/.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# Logs
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+
+# Arquivos de ambiente
+.env
+.env.*
+!.env.example
+
+# TypeScript
+*.tsbuildinfo
+
+# Sistemas operacionais
+.DS_Store
+Thumbs.db
+
+# Builds nativos gerados
+mobile/ios/
+mobile/android/
+
+# Backups do projeto
+mobile/expo-example/
+
+mobile-git-backup/
