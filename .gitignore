@@ -46,3 +46,6 @@ mobile/android/
 mobile/expo-example/
 
 mobile-git-backup/
+
+# Backups locais do Expo
+mobile/backup-components/

@@ -1,6 +1,8 @@
 import { useState } from "react";
+import axios from "axios";
 
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -16,6 +18,10 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { theme } from "../../styles/theme";
 
+import { authService } from "../../services/auth.service";
+import { setAuthToken } from "../../services/api";
+import { saveToken } from "../../utils/auth-storage";
+
 export default function SignUp() {
   const router = useRouter();
 
@@ -23,6 +29,7 @@ export default function SignUp() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const [errors, setErrors] = useState({
     name: "",
@@ -31,7 +38,9 @@ export default function SignUp() {
     confirmPassword: "",
   });
 
-  function handleSignUp() {
+  async function handleSignUp() {
+    if (loading) return;
+
     const newErrors = {
       name: "",
       email: "",
@@ -41,22 +50,32 @@ export default function SignUp() {
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+    // Validação do nome
     if (!name.trim()) {
       newErrors.name = "Informe seu nome.";
+    } else if (name.trim().length < 2) {
+      newErrors.name = "Informe pelo menos 2 caracteres.";
+    } else if (name.trim().length > 120) {
+      newErrors.name = "Nome muito longo.";
     }
 
+    // Validação do e-mail
     if (!email.trim()) {
       newErrors.email = "Informe seu e-mail.";
     } else if (!emailRegex.test(email.trim())) {
       newErrors.email = "Informe um e-mail válido.";
     }
 
+    // Validação da senha
     if (!password) {
       newErrors.password = "Informe uma senha.";
-    } else if (password.length < 6) {
-      newErrors.password = "Utilize pelo menos 6 caracteres.";
+    } else if (password.length < 8) {
+      newErrors.password = "Utilize pelo menos 8 caracteres.";
+    } else if (password.length > 128) {
+      newErrors.password = "Senha muito longa.";
     }
 
+    // Confirmação da senha
     if (!confirmPassword) {
       newErrors.confirmPassword = "Confirme sua senha.";
     } else if (password !== confirmPassword) {
@@ -69,10 +88,74 @@ export default function SignUp() {
       return;
     }
 
-    Alert.alert(
-      "Validação concluída",
-      "O formulário está pronto para a integração com a API."
-    );
+    setLoading(true);
+
+    try {
+      // Cadastrar usuário na API
+      const result = await authService.signUp({
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+      });
+
+      if (!result.token) {
+        throw new Error(
+          "A API não retornou o token de autenticação."
+        );
+      }
+
+      // Armazenar autenticação
+      await saveToken(result.token);
+      setAuthToken(result.token);
+
+      // Limpar senhas
+      setPassword("");
+      setConfirmPassword("");
+
+      // Ir para Home automaticamente
+      router.replace("/home");
+
+    } catch (error: unknown) {
+      let message = "Não foi possível criar sua conta.";
+
+      if (axios.isAxiosError(error)) {
+        const status = error.response?.status;
+
+        if (!error.response) {
+          message =
+            "Não foi possível conectar à API. " +
+            "Verifique se o backend está funcionando.";
+        } else if (status === 409) {
+          message = "Este e-mail já está cadastrado.";
+
+          setErrors((previous) => ({
+            ...previous,
+            email: message,
+          }));
+        } else if (status === 400) {
+          message =
+            error.response.data?.message ||
+            "Verifique os dados informados.";
+        } else if (status && status >= 500) {
+          message = "Erro no servidor. Tente novamente.";
+        } else {
+          message =
+            error.response.data?.message ||
+            "Erro ao criar conta.";
+        }
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
+
+      if (Platform.OS === "web") {
+        window.alert(message);
+      } else {
+        Alert.alert("Erro no cadastro", message);
+      }
+
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -139,15 +222,28 @@ export default function SignUp() {
             error={errors.confirmPassword}
           />
 
-          <Button
-            title="Criar conta"
-            onPress={handleSignUp}
-          />
+          {loading ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator
+                size="large"
+                color={theme.colors.primary}
+              />
+
+              <Text style={styles.loadingText}>
+                Criando sua conta...
+              </Text>
+            </View>
+          ) : (
+            <Button
+              title="Criar conta"
+              onPress={handleSignUp}
+            />
+          )}
 
           <Button
             title="Voltar para o login"
             variant="secondary"
-            onPress={() => router.back()}
+            onPress={() => router.replace("/sign-in")}
           />
         </View>
       </ScrollView>
@@ -204,5 +300,17 @@ const styles = StyleSheet.create({
   form: {
     marginTop: theme.spacing.xxl,
     gap: theme.spacing.base,
+  },
+
+  loadingContainer: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: theme.spacing.md,
+    gap: theme.spacing.md,
+  },
+
+  loadingText: {
+    color: theme.colors.textSecondary,
+    fontSize: theme.fontSizes.md,
   },
 });

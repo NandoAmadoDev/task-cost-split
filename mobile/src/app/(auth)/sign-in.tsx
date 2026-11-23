@@ -1,6 +1,8 @@
 import { useState } from "react";
+import axios from "axios";
 
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -16,18 +18,25 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { theme } from "../../styles/theme";
 
+import { authService } from "../../services/auth.service";
+import { setAuthToken } from "../../services/api";
+import { saveToken } from "../../utils/auth-storage";
+
 export default function SignIn() {
   const router = useRouter();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const [errors, setErrors] = useState({
     email: "",
     password: "",
   });
 
-  function handleLogin() {
+  async function handleLogin() {
+    if (loading) return;
+
     const newErrors = {
       email: "",
       password: "",
@@ -51,10 +60,57 @@ export default function SignIn() {
       return;
     }
 
-    Alert.alert(
-      "Validação concluída",
-      "O formulário está pronto para a integração com a API."
-    );
+    setLoading(true);
+
+    try {
+      const result = await authService.signIn({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+
+      if (!result.token) {
+        throw new Error("A API não retornou um token.");
+      }
+
+      await saveToken(result.token);
+      setAuthToken(result.token);
+
+      setPassword("");
+
+      router.replace("/home");
+
+    } catch (error: unknown) {
+      let message = "Não foi possível realizar o login.";
+
+      if (axios.isAxiosError(error)) {
+        if (!error.response) {
+          message =
+            "Não foi possível conectar à API. " +
+            "Verifique se o backend está funcionando.";
+        } else if (error.response.status === 401) {
+          message = "E-mail ou senha incorretos.";
+        } else if (error.response.status === 400) {
+          message = "Verifique os dados informados.";
+        } else if (error.response.status >= 500) {
+          message = "Erro no servidor. Tente novamente.";
+        } else {
+          message =
+            error.response.data?.message ||
+            "Erro ao autenticar.";
+        }
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
+
+      if (Platform.OS === "web") {
+        window.alert(message);
+      } else {
+        Alert.alert("Erro no login", message);
+      }
+
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -104,10 +160,22 @@ export default function SignIn() {
               returnKeyType="done"
             />
 
-            <Button
-              title="Entrar"
-              onPress={handleLogin}
-            />
+            {loading ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator
+                  size="large"
+                  color={theme.colors.primary}
+                />
+                <Text style={styles.loadingText}>
+                  Entrando...
+                </Text>
+              </View>
+            ) : (
+              <Button
+                title="Entrar"
+                onPress={handleLogin}
+              />
+            )}
           </View>
 
           <View style={styles.footer}>
@@ -191,5 +259,17 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     fontSize: theme.fontSizes.md,
     textAlign: "center",
+  },
+
+  loadingContainer: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+  },
+
+  loadingText: {
+    color: theme.colors.textSecondary,
+    fontSize: theme.fontSizes.md,
   },
 });
