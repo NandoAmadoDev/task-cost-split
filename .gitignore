@@ -49,3 +49,4 @@ mobile-git-backup/
 
 # Backups locais do Expo
 mobile/backup-components/
+.vscode/
