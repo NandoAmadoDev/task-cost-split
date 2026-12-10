@@ -431,6 +431,55 @@ export default function Home() {
             </Text>
           </View>
 
+          {/* RELATÓRIO GERAL */}
+
+          <Pressable
+            onPress={() => router.push("/report")}
+            style={{
+              backgroundColor: "#123B2C",
+              borderColor: theme.colors.primary,
+              borderWidth: 1,
+              borderRadius: 12,
+              padding: 18,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 14,
+            }}
+          >
+            <Ionicons
+              name="bar-chart-outline"
+              size={28}
+              color={theme.colors.primary}
+            />
+
+            <View style={{ flex: 1, gap: 5 }}>
+              <Text
+                style={{
+                  color: theme.colors.text,
+                  fontSize: 17,
+                  fontWeight: "bold",
+                }}
+              >
+                Relatório geral
+              </Text>
+
+              <Text
+                style={{
+                  color: theme.colors.textSecondary,
+                  fontSize: 12,
+                }}
+              >
+                Atividades, participantes, despesas e pagamentos
+              </Text>
+            </View>
+
+            <Ionicons
+              name="chevron-forward"
+              size={22}
+              color={theme.colors.primary}
+            />
+          </Pressable>
+
           {/* TÍTULO DAS ATIVIDADES */}
 
           <View style={styles.sectionHeader}>

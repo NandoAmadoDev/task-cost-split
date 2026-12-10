@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import axios from "axios";
 
@@ -25,6 +26,14 @@ import { participantService } from "../../../services/participant.service";
 import { setAuthToken } from "../../../services/api";
 import { getToken } from "../../../utils/auth-storage";
 
+import type { PixKeyType } from "../../../types/participant";
+
+import {
+  PixFields,
+  validatePix,
+  buildPixPayload,
+} from "../../../components/participants/PixFields";
+
 // ========================================
 // 1. VALIDAÇÃO DE E-MAIL
 // ========================================
@@ -45,9 +54,23 @@ export default function CreateParticipant() {
     activityId: string;
   }>();
 
-  // Campos do formulário
+  // ========================================
+  // CAMPOS DO PARTICIPANTE
+  // ========================================
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+
+  // ========================================
+  // CAMPOS PIX - ETAPA 12.2.3
+  // ========================================
+
+  const [pixType, setPixType] =
+    useState<PixKeyType | null>(null);
+
+  const [pixKey, setPixKey] = useState("");
+  const [pixHolderName, setPixHolderName] = useState("");
+  const [pixCity, setPixCity] = useState("");
 
   // Controle de gravação
   const [saving, setSaving] = useState(false);
@@ -114,8 +137,29 @@ export default function CreateParticipant() {
 
     setErrors(newErrors);
 
-    // Interromper caso exista algum erro
+    // Interromper caso exista erro no nome ou e-mail
     if (Object.values(newErrors).some(Boolean)) {
+      return;
+    }
+
+    // ========================================
+    // VALIDAR DADOS PIX
+    // ========================================
+
+    const pixError = validatePix(
+      pixType,
+      pixKey,
+      pixHolderName,
+      pixCity
+    );
+
+    if (pixError) {
+      if (Platform.OS === "web") {
+        window.alert(pixError);
+      } else {
+        Alert.alert("Dados PIX", pixError);
+      }
+
       return;
     }
 
@@ -145,15 +189,24 @@ export default function CreateParticipant() {
 
       setAuthToken(token);
 
-      // Cadastrar no PostgreSQL através da API
+      // ========================================
+      // CADASTRAR PARTICIPANTE COM DADOS PIX
+      // ========================================
+
       await participantService.create(activityId, {
         name: normalizedName,
         email: normalizedEmail || null,
+
+        ...buildPixPayload(
+          pixType,
+          pixKey,
+          pixHolderName,
+          pixCity
+        ),
       });
 
       // ========================================
       // CADASTRO CONCLUÍDO
-      //
       // Retornar aos detalhes da atividade.
       // A listagem será consultada novamente.
       // ========================================
@@ -181,8 +234,12 @@ export default function CreateParticipant() {
         } else if (status === 404) {
           message = "Atividade não encontrada.";
         } else if (status === 400) {
+          const apiMessage = error.response?.data?.message;
+
           message =
-            "Verifique o nome e o e-mail informados.";
+            typeof apiMessage === "string"
+              ? apiMessage
+              : "Verifique os dados do participante e do PIX.";
         }
       }
 
@@ -266,6 +323,23 @@ export default function CreateParticipant() {
               cadastrar participantes apenas com
               o nome.
             </Text>
+
+            {/* ========================================
+                DADOS PIX DO PARTICIPANTE
+                ETAPA 12.2.3
+            ======================================== */}
+
+            <PixFields
+              type={pixType}
+              setType={setPixType}
+              pixKey={pixKey}
+              setPixKey={setPixKey}
+              holderName={pixHolderName}
+              setHolderName={setPixHolderName}
+              city={pixCity}
+              setCity={setPixCity}
+              disabled={saving}
+            />
 
             {/* BOTÃO SALVAR */}
 

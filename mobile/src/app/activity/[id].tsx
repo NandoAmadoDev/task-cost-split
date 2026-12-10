@@ -13,6 +13,9 @@ import {
 } from "react-native";
 
 import { Ionicons } from "@expo/vector-icons";
+import QRCode from "react-native-qrcode-svg";
+import * as Clipboard from "expo-clipboard";
+import { createStaticPixCode } from "../../utils/pix-brcode";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
@@ -161,6 +164,7 @@ export default function ActivityDetails() {
   const [selectedTransfer, setSelectedTransfer] = useState<SplitTransfer | null>(null);
   const [settlementAmount, setSettlementAmount] = useState("");
   const [settlementNote, setSettlementNote] = useState("");
+  const [pixCode, setPixCode] = useState("");
 
   // Etapa 11.10: controla a seção aberta, sem desmontar os dados da atividade.
   const [expandedSection, setExpandedSection] = useState<string>("expenses");
@@ -232,6 +236,7 @@ export default function ActivityDetails() {
         setSettlementsError("");
         setSettlements([]);
         setSelectedTransfer(null);
+        setPixCode("");
 
         try {
           // Recuperar autenticação
@@ -452,6 +457,49 @@ export default function ActivityDetails() {
     setSelectedTransfer(transfer);
     setSettlementAmount(formatCurrencyInputBR(transfer.amount));
     setSettlementNote("");
+    setPixCode("");
+  }
+
+  function generatePix() {
+    if (!selectedTransfer) return;
+    const receiver = participants.find(
+      (person) => person.id === selectedTransfer.to_participant_id
+    );
+    if (!receiver?.pix_key || !receiver.pix_holder_name || !receiver.pix_city) {
+      notifyPaymentError(
+        "O recebedor ainda não possui chave PIX, titular e cidade cadastrados. Edite os dados do participante."
+      );
+      return;
+    }
+    const amount = parseCurrencyBR(settlementAmount);
+    const cents = amount == null ? 0 : Math.round(amount * 100);
+    const maximum = Math.round(Number(selectedTransfer.amount) * 100);
+    if (cents <= 0 || cents > maximum) {
+      notifyPaymentError(`Informe um valor entre R$ 0,01 e ${formatCurrency(selectedTransfer.amount)}.`);
+      return;
+    }
+    try {
+      const code = createStaticPixCode({
+        key: receiver.pix_key,
+        holderName: receiver.pix_holder_name,
+        city: receiver.pix_city,
+        amount: cents / 100,
+      });
+      setPixCode(code);
+    } catch (error) {
+      notifyPaymentError(error instanceof Error ? error.message : "Não foi possível gerar o PIX.");
+    }
+  }
+
+  async function copyPix() {
+    if (!pixCode) return;
+    try {
+      await Clipboard.setStringAsync(pixCode);
+      if (Platform.OS === "web") window.alert("Código PIX copiado!");
+      else Alert.alert("PIX", "Código Copia e Cola copiado!");
+    } catch {
+      notifyPaymentError("Não foi possível copiar o código PIX.");
+    }
   }
 
   async function registerPayment() {
@@ -476,6 +524,7 @@ export default function ActivityDetails() {
         note: settlementNote.trim() || null,
       });
       setSelectedTransfer(null);
+      setPixCode("");
       setSettlementAmount("");
       setSettlementNote("");
       await Promise.all([refreshSplit(id), refreshSettlements(id)]);
@@ -1329,7 +1378,10 @@ export default function ActivityDetails() {
                   placeholder="0,00"
                   placeholderTextColor={theme.colors.textSecondary}
                   value={settlementAmount}
-                  onChangeText={(value) => setSettlementAmount(maskCurrencyBR(value))}
+                  onChangeText={(value) => {
+                    setSettlementAmount(maskCurrencyBR(value));
+                    setPixCode(""); // QR anterior não pode conservar um valor antigo
+                  }}
                   editable={!settlementSaving}
                 />
                 <Text style={styles.label}>Observação (opcional)</Text>
@@ -1342,6 +1394,28 @@ export default function ActivityDetails() {
                   onChangeText={setSettlementNote}
                   editable={!settlementSaving}
                 />
+                {/* PIX estático: gerar não registra pagamento nem movimenta dinheiro. */}
+                <Button
+                  title="Gerar QR Code PIX"
+                  variant="secondary"
+                  onPress={generatePix}
+                  disabled={settlementSaving}
+                />
+                {!!pixCode && (
+                  <View style={styles.pixPanel}>
+                    <Text style={styles.participantName}>PIX para {selectedTransfer.to_name}</Text>
+                    <Text style={styles.pixValue}>{formatCurrency(parseCurrencyBR(settlementAmount) ?? 0)}</Text>
+                    <View style={styles.pixQrBackground}>
+                      <QRCode value={pixCode} size={220} backgroundColor="#FFFFFF" color="#000000" ecl="M" />
+                    </View>
+                    <Text selectable style={styles.pixCodeText}>{pixCode}</Text>
+                    <Button title="Copiar PIX Copia e Cola" variant="secondary" onPress={() => void copyPix()} />
+                    <Text style={styles.pixWarning}>
+                      Confira o nome do destinatário no aplicativo bancário. O QR Code apenas inicia um PIX;
+                      depois de pagar, registre o acerto manualmente abaixo.
+                    </Text>
+                  </View>
+                )}
                 <Button
                   title={settlementSaving ? "Registrando..." : "Confirmar pagamento"}
                   onPress={() => void registerPayment()}
@@ -1351,7 +1425,10 @@ export default function ActivityDetails() {
                   title="Cancelar"
                   variant="secondary"
                   disabled={settlementSaving}
-                  onPress={() => setSelectedTransfer(null)}
+                  onPress={() => {
+                    setSelectedTransfer(null);
+                    setPixCode("");
+                  }}
                 />
               </View>
             )}
@@ -1923,6 +2000,36 @@ const styles = StyleSheet.create({
   paymentOptionActive: {
     borderColor: theme.colors.primary,
     backgroundColor: "#123B2C",
+  },
+  pixPanel: {
+    gap: 12,
+    alignItems: "center",
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#32674D",
+    backgroundColor: "#14251C",
+  },
+  pixQrBackground: {
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+  },
+  pixValue: {
+    color: theme.colors.primary,
+    fontSize: 21,
+    fontWeight: "bold",
+  },
+  pixCodeText: {
+    color: theme.colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 18,
+    width: "100%",
+  },
+  pixWarning: {
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 19,
   },
   paymentForm: {
     backgroundColor: "#18181F",

@@ -169,9 +169,26 @@ const participantEmailSchema = z.preprocess(
   emailSchema.nullable().optional()
 );
 
+// Campos PIX opcionais. String vazia é interpretada como NULL,
+// permitindo que o participante remova seus dados PIX na edição.
+const optionalPixText = (maxLength: number) =>
+  z.preprocess(
+    (value) => typeof value === "string" && value.trim() === "" ? null : value,
+    z.string().trim().min(1).max(maxLength).nullable().optional()
+  );
+
+const pixKeyTypeSchema = z.preprocess(
+  (value) => typeof value === "string" && value.trim() === "" ? null : value,
+  z.enum(["cpf", "cnpj", "email", "phone", "random"]).nullable().optional()
+);
+
 const participantFields = z.object({
   name: z.string().trim().min(2).max(150),
   email: participantEmailSchema,
+  pix_key_type: pixKeyTypeSchema,
+  pix_key: optionalPixText(255),
+  pix_holder_name: optionalPixText(150),
+  pix_city: optionalPixText(100),
 });
 
 const createParticipantSchema = participantFields;
@@ -185,9 +202,42 @@ type Participant = {
   activity_id: string;
   name: string;
   email: string | null;
+  pix_key_type: "cpf" | "cnpj" | "email" | "phone" | "random" | null;
+  pix_key: string | null;
+  pix_holder_name: string | null;
+  pix_city: string | null;
   created_at: Date;
   updated_at: Date;
 };
+
+const participantColumns = `
+  p.id, p.activity_id, p.name, p.email,
+  p.pix_key_type, p.pix_key, p.pix_holder_name, p.pix_city,
+  p.created_at, p.updated_at
+`;
+
+// Validação de consistência dos dados PIX após mesclar uma edição parcial.
+// Campos de titular/cidade são opcionais no cadastro, mas obrigatórios
+// para gerar um QR Code na etapa seguinte.
+function validPixData(data: {
+  pix_key_type?: Participant["pix_key_type"];
+  pix_key?: string | null;
+}): boolean {
+  const type = data.pix_key_type;
+  const key = data.pix_key;
+  if (!type && !key) return true;
+  if (!type || !key) return false;
+
+  switch (type) {
+    case "cpf": return /^\d{11}$/.test(key);
+    case "cnpj": return /^\d{14}$/.test(key);
+    case "email": return emailSchema.safeParse(key).success;
+    case "phone": return /^\+55\d{10,11}$/.test(key);
+    case "random": return uuidSchema.safeParse(key).success;
+    default: return false;
+  }
+}
+
 
 // Verifica a titularidade e evita mostrar dados de outros usuários.
 async function userOwnsActivity(activityId: string, userId: string) {
@@ -837,7 +887,7 @@ app.get(
       }
 
       const { rows } = await pool.query<Participant>(
-        `SELECT p.id, p.activity_id, p.name, p.email, p.created_at, p.updated_at
+        `SELECT ${participantColumns}
          FROM activity_participants p
          JOIN activities a ON a.id = p.activity_id
          WHERE p.activity_id = $1 AND a.user_id = $2
@@ -875,14 +925,26 @@ app.post(
         });
       }
 
+      if (!validPixData(parsed.data)) {
+        return res.status(400).json({
+          message: "Informe tipo e chave PIX compatíveis (CPF/CNPJ só números, celular +55, e-mail ou UUID), ou deixe ambos vazios.",
+        });
+      }
+
       const userId: string = res.locals.userId;
+      const data = parsed.data;
       const { rows } = await pool.query<Participant>(
-        `INSERT INTO activity_participants (activity_id, name, email)
-         SELECT a.id, $3, $4
+        `INSERT INTO activity_participants
+           (activity_id, name, email, pix_key_type, pix_key, pix_holder_name, pix_city)
+         SELECT a.id, $3, $4, $5, $6, $7, $8
          FROM activities a
          WHERE a.id = $1 AND a.user_id = $2
-         RETURNING id, activity_id, name, email, created_at, updated_at`,
-        [activityId.data, userId, parsed.data.name, parsed.data.email ?? null]
+         RETURNING *`,
+        [
+          activityId.data, userId, data.name, data.email ?? null,
+          data.pix_key_type ?? null, data.pix_key ?? null,
+          data.pix_holder_name ?? null, data.pix_city ?? null,
+        ]
       );
 
       if (!rows[0]) {
@@ -919,7 +981,7 @@ app.get(
 
       const userId: string = res.locals.userId;
       const { rows } = await pool.query<Participant>(
-        `SELECT p.id, p.activity_id, p.name, p.email, p.created_at, p.updated_at
+        `SELECT ${participantColumns}
          FROM activity_participants p
          JOIN activities a ON a.id = p.activity_id
          WHERE p.id = $1 AND p.activity_id = $2 AND a.user_id = $3`,
@@ -963,10 +1025,37 @@ app.put(
 
       const userId: string = res.locals.userId;
       const data = parsed.data;
+      // Atualização parcial: valida combinação final sem exigir o reenvio
+      // dos campos PIX que não foram alterados.
+      const existing = await pool.query<Participant>(
+        `SELECT ${participantColumns}
+         FROM activity_participants p
+         JOIN activities a ON a.id = p.activity_id
+         WHERE p.id = $1 AND p.activity_id = $2 AND a.user_id = $3`,
+        [participantId.data, activityId.data, userId]
+      );
+      if (!existing.rows[0]) {
+        return res.status(404).json({ message: "Participante não encontrado." });
+      }
+      if (!validPixData({
+        pix_key_type: data.pix_key_type !== undefined
+          ? data.pix_key_type : existing.rows[0].pix_key_type,
+        pix_key: data.pix_key !== undefined
+          ? data.pix_key : existing.rows[0].pix_key,
+      })) {
+        return res.status(400).json({
+          message: "Informe tipo e chave PIX compatíveis (CPF/CNPJ só números, celular +55, e-mail ou UUID), ou remova ambos.",
+        });
+      }
+
       const { rows } = await pool.query<Participant>(
         `UPDATE activity_participants AS p
          SET name = COALESCE($4, p.name),
              email = CASE WHEN $5::boolean THEN $6::varchar ELSE p.email END,
+             pix_key_type = CASE WHEN $7::boolean THEN $8::varchar ELSE p.pix_key_type END,
+             pix_key = CASE WHEN $9::boolean THEN $10::varchar ELSE p.pix_key END,
+             pix_holder_name = CASE WHEN $11::boolean THEN $12::varchar ELSE p.pix_holder_name END,
+             pix_city = CASE WHEN $13::boolean THEN $14::varchar ELSE p.pix_city END,
              updated_at = NOW()
          WHERE p.id = $1
            AND p.activity_id = $2
@@ -974,14 +1063,15 @@ app.put(
              SELECT 1 FROM activities a
              WHERE a.id = p.activity_id AND a.user_id = $3
            )
-         RETURNING p.id, p.activity_id, p.name, p.email, p.created_at, p.updated_at`,
+         RETURNING p.*`,
         [
-          participantId.data,
-          activityId.data,
-          userId,
+          participantId.data, activityId.data, userId,
           data.name ?? null,
-          data.email !== undefined,
-          data.email ?? null,
+          data.email !== undefined, data.email ?? null,
+          data.pix_key_type !== undefined, data.pix_key_type ?? null,
+          data.pix_key !== undefined, data.pix_key ?? null,
+          data.pix_holder_name !== undefined, data.pix_holder_name ?? null,
+          data.pix_city !== undefined, data.pix_city ?? null,
         ]
       );
 

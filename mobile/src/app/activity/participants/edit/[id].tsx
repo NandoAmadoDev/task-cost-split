@@ -25,6 +25,12 @@ import { theme } from "../../../../styles/theme";
 import { participantService } from "../../../../services/participant.service";
 import { setAuthToken } from "../../../../services/api";
 import { getToken } from "../../../../utils/auth-storage";
+import type { PixKeyType } from "../../../../types/participant";
+import {
+  PixFields,
+  validatePix,
+  buildPixPayload,
+} from "../../../../components/participants/PixFields";
 
 // ========================================
 // 1. VALIDAR E-MAIL
@@ -50,6 +56,12 @@ export default function EditParticipant() {
   // Dados do formulário
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+
+  // Dados PIX opcionais
+  const [pixType, setPixType] = useState<PixKeyType | null>(null);
+  const [pixKey, setPixKey] = useState("");
+  const [pixHolderName, setPixHolderName] = useState("");
+  const [pixCity, setPixCity] = useState("");
 
   // Carregamento e gravação
   const [loading, setLoading] = useState(true);
@@ -123,6 +135,10 @@ export default function EditParticipant() {
           // Preencher o formulário
           setName(participant.name);
           setEmail(participant.email || "");
+          setPixType(participant.pix_key_type ?? null);
+          setPixKey(participant.pix_key ?? "");
+          setPixHolderName(participant.pix_holder_name ?? "");
+          setPixCity(participant.pix_city ?? "");
 
         } catch {
           if (active) {
@@ -189,6 +205,22 @@ export default function EditParticipant() {
       return;
     }
 
+    const pixError = validatePix(
+      pixType,
+      pixKey,
+      pixHolderName,
+      pixCity
+    );
+
+    if (pixError) {
+      if (Platform.OS === "web") {
+        window.alert(pixError);
+      } else {
+        Alert.alert("Dados PIX", pixError);
+      }
+      return;
+    }
+
     if (!activityId || !id) {
       return;
     }
@@ -212,6 +244,12 @@ export default function EditParticipant() {
         {
           name: normalizedName,
           email: normalizedEmail || null,
+          ...buildPixPayload(
+            pixType,
+            pixKey,
+            pixHolderName,
+            pixCity
+          ),
         }
       );
 
@@ -239,8 +277,10 @@ export default function EditParticipant() {
         } else if (status === 401) {
           message = "Sua sessão expirou.";
         } else if (status === 400) {
-          message =
-            "Verifique o nome e o e-mail informados.";
+          const apiMessage = error.response?.data?.message;
+          message = typeof apiMessage === "string"
+            ? apiMessage
+            : "Verifique os dados informados, incluindo os dados PIX.";
         }
       }
 
@@ -360,6 +400,20 @@ export default function EditParticipant() {
             <Text style={styles.helper}>
               O e-mail pode ficar vazio.
             </Text>
+
+            {/* DADOS PIX */}
+
+            <PixFields
+              type={pixType}
+              setType={setPixType}
+              pixKey={pixKey}
+              setPixKey={setPixKey}
+              holderName={pixHolderName}
+              setHolderName={setPixHolderName}
+              city={pixCity}
+              setCity={setPixCity}
+              disabled={saving}
+            />
 
             {/* SALVAR */}
 

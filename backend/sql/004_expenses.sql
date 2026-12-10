@@ -1,3 +1,4 @@
+
 -- ============================================
 -- TASK-COST-SPLIT
 -- MIGRAÇÃO 004 - DESPESAS
@@ -60,10 +61,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS
     ux_activity_participants_activity_id_id
 ON activity_participants(activity_id, id);
 
-ALTER TABLE expenses
-    ADD CONSTRAINT fk_expenses_payer_same_activity
-    FOREIGN KEY (activity_id, paid_by_participant_id)
-    REFERENCES activity_participants(activity_id, id);
+-- Adiciona a constraint somente se não existir.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'fk_expenses_payer_same_activity'
+          AND conrelid = 'public.expenses'::regclass
+    ) THEN
+        ALTER TABLE public.expenses
+            ADD CONSTRAINT fk_expenses_payer_same_activity
+            FOREIGN KEY (activity_id, paid_by_participant_id)
+            REFERENCES public.activity_participants(activity_id, id);
+    END IF;
+END
+$$;
 
 -- ============================================
 -- 3. ÍNDICES PARA CONSULTAS
